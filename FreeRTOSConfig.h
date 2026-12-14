@@ -48,7 +48,7 @@
 #define configTICK_RATE_HZ                      ( ( TickType_t ) 1000 )
 #define configMAX_PRIORITIES                    32
 #define configMINIMAL_STACK_SIZE                ( configSTACK_DEPTH_TYPE ) 256
-#define configUSE_16_BIT_TICKS                  0
+#define configTICK_TYPE_WIDTH_IN_BITS           TICK_TYPE_WIDTH_32_BITS
 
 #define configIDLE_SHOULD_YIELD                 1
 
@@ -71,8 +71,12 @@
 /* Memory allocation related definitions. */
 #define configSUPPORT_STATIC_ALLOCATION         0
 #define configSUPPORT_DYNAMIC_ALLOCATION        1
-// #define configTOTAL_HEAP_SIZE                   (128*1024)
+#if PICO_RP2350
+/* RP2350 has 520 KiB of SRAM. The larger heap holds the Bluetooth tasks. */
+#define configTOTAL_HEAP_SIZE                   (128*1024)
+#else
 #define configTOTAL_HEAP_SIZE                   (64*1024)
+#endif
 #define configAPPLICATION_ALLOCATED_HEAP        0
 
 /* Hook function related definitions. */
@@ -103,14 +107,23 @@
 */
 
 /* SMP port only */
-#define configNUM_CORES                         2
 #define configTICK_CORE                         0
 #define configRUN_MULTIPLE_PRIORITIES           1
 #define configUSE_CORE_AFFINITY                 1
 #define configNUMBER_OF_CORES                   2
 #define configUSE_PASSIVE_IDLE_HOOK             0
 
-/* RP2040 specific */
+#if PICO_RP2350
+/* Armv8-M settings that the RP2350_ARM_NTZ port requires (see the port's
+   README in FreeRTOS-Kernel/portable/ThirdParty/Community-Supported-Ports). */
+#define configENABLE_MPU                        0
+#define configENABLE_TRUSTZONE                  0
+#define configRUN_FREERTOS_SECURE_ONLY          1
+#define configENABLE_FPU                        1
+#define configMAX_SYSCALL_INTERRUPT_PRIORITY    16
+#endif
+
+/* Pico SDK interop */
 #define configSUPPORT_PICO_SYNC_INTEROP         1
 #define configSUPPORT_PICO_TIME_INTEROP         1
 

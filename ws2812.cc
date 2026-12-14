@@ -1,27 +1,32 @@
 #include "ws2812.h"
 
+#include <iterator>
 #include <vector>
 
 #include "FreeRTOS.h"
 #include "configuration.h"
-#include "hardware/adc.h"
 #include "hardware/clocks.h"
 #include "hardware/pio.h"
 #include "hardware/timer.h"
+#include "pico/rand.h"
 #include "semphr.h"
 #include "utils.h"
 #include "ws2812.pio.h"
 
 WS2812::WS2812(uint8_t pin, uint8_t num_pixels, float max_brightness, PIO pio,
-               uint8_t state_machine)
+               uint8_t state_machine, bool default_enabled,
+               Mode default_mode)
     : pin_(pin),
       pio_(pio),
       sm_(state_machine),
       max_brightness_(max_brightness > 1 ? 1 : max_brightness),
+      default_enabled_(default_enabled),
+      default_mode_(default_mode),
       brightness_(0.25 < max_brightness ? 0.25 : max_brightness),
-      mode_(ROTATE),
-      redraw_(false),
-      enabled_(true),
+      mode_(default_mode),
+      // Draw once at boot so that a disabled strip is blanked.
+      redraw_(true),
+      enabled_(default_enabled),
       buffer_changed_(false),
       active_buffer_(0),
       tick_divider_(0),
@@ -30,21 +35,19 @@ WS2812::WS2812(uint8_t pin, uint8_t num_pixels, float max_brightness, PIO pio,
       rotate_idx_(0),
       breath_scalar_(1.0),
       breath_scalar_delta_(-0.02),
-      suspend_(false) {
+      suspend_(false),
+      hue_(0),
+      sat_(255) {
   semaphore_ = xSemaphoreCreateBinary();
   xSemaphoreGive(semaphore_);
 
   // Seed the random number generator (note we only need good enough
   // randomness. Not anything for key generation).
-  adc_init();
-  adc_gpio_init(26);
-  adc_select_input(0);
-  uint32_t seed = adc_read() << 16;
-  busy_wait_us(10);
-  seed |= adc_read();
-  srand(seed);
+  srand(get_rand_32());
 
-  // Initialize PIO
+  // Initialize PIO. Claim the state machine so that other PIO users, like the
+  // CYW43 driver, can't pick it.
+  pio_sm_claim(pio, sm_);
   const uint32_t offset = pio_add_program(pio, &ws2812_program);
   ws2812_program_init(pio, sm_, offset, pin, 800000, false);
 
@@ -61,6 +64,8 @@ void WS2812::OutputTick() {
   Mode mode;
   bool enabled;
   float brightness;
+  uint8_t hue;
+  uint8_t sat;
   {
     LockSemaphore lock(semaphore_);
     enabled = enabled_ && !suspend_;
@@ -76,6 +81,8 @@ void WS2812::OutputTick() {
     counter_ = 0;
     mode = mode_;
     brightness = brightness_;
+    hue = hue_;
+    sat = sat_;
     redraw_ = false;
   }
 
@@ -106,6 +113,9 @@ void WS2812::OutputTick() {
     case ROTATE:
       RotateAnimation(brightness);
       break;
+    case SOLID:
+      SolidAnimation(brightness, hue, sat);
+      break;
   }
 
   const uint64_t end_time = time_us_64();
@@ -114,7 +124,8 @@ void WS2812::OutputTick() {
 
 void WS2812::StartOfInputTick() {
   LockSemaphore lock(semaphore_);
-  if (mode_ != SET_PIXEL && enabled_ && !suspend_) {
+  // SOLID only needs a redraw when something changed.
+  if ((mode_ == BREATH || mode_ == ROTATE) && enabled_ && !suspend_) {
     redraw_ = true;
   }
 }
@@ -170,6 +181,67 @@ void WS2812::DecreaseAnimationSpeed() {
   if (tick_divider_ != 0xff) {
     tick_divider_ += 1;
   }
+  redraw_ = true;
+}
+
+void WS2812::Toggle() {
+  LockSemaphore lock(semaphore_);
+  enabled_ = !enabled_;
+  redraw_ = true;
+}
+
+void WS2812::NextAnimation() {
+  LockSemaphore lock(semaphore_);
+  if (!enabled_) {
+    return;
+  }
+  StepAnimation(1);
+  redraw_ = true;
+}
+
+void WS2812::PreviousAnimation() {
+  LockSemaphore lock(semaphore_);
+  if (!enabled_) {
+    return;
+  }
+  StepAnimation(-1);
+  redraw_ = true;
+}
+
+void WS2812::IncreaseHue() {
+  LockSemaphore lock(semaphore_);
+  if (!enabled_) {
+    return;
+  }
+  // The hue is a circle, so it wraps around.
+  hue_ += kHueStep;
+  redraw_ = true;
+}
+
+void WS2812::DecreaseHue() {
+  LockSemaphore lock(semaphore_);
+  if (!enabled_) {
+    return;
+  }
+  hue_ -= kHueStep;
+  redraw_ = true;
+}
+
+void WS2812::IncreaseSaturation() {
+  LockSemaphore lock(semaphore_);
+  if (!enabled_) {
+    return;
+  }
+  sat_ = sat_ > 255 - kSatStep ? 255 : sat_ + kSatStep;
+  redraw_ = true;
+}
+
+void WS2812::DecreaseSaturation() {
+  LockSemaphore lock(semaphore_);
+  if (!enabled_) {
+    return;
+  }
+  sat_ = sat_ < kSatStep ? 0 : sat_ - kSatStep;
   redraw_ = true;
 }
 
@@ -267,8 +339,9 @@ std::pair<std::string, std::shared_ptr<Config>> WS2812::CreateDefaultConfig() {
       CONFIG_OBJECT_ELEM("brightness",
                          CONFIG_FLOAT(0.25, 0.0, max_brightness_, 0.02)),
       CONFIG_OBJECT_ELEM("tick_dividier", CONFIG_INT(10, 1, 250)),
-      CONFIG_OBJECT_ELEM("enabled", CONFIG_INT(1, 0, 1)),
-      CONFIG_OBJECT_ELEM("animation", CONFIG_INT(BREATH, 0, TOTAL - 1)));
+      CONFIG_OBJECT_ELEM("enabled",
+                         CONFIG_INT(default_enabled_ ? 1 : 0, 0, 1)),
+      CONFIG_OBJECT_ELEM("animation", CONFIG_INT(default_mode_, 0, TOTAL - 1)));
   return {"WS2812 LED", config};
 }
 
@@ -302,6 +375,46 @@ void WS2812::PutPixel(uint32_t pixel) {
   pio_sm_put_blocking(pio_, sm_, pixel << 8u);
 }
 
+uint32_t WS2812::HsvToRgb(uint8_t hue, uint8_t sat, uint8_t val) {
+  if (sat == 0) {
+    return CombineColors(val, val, val);
+  }
+  // Six hue regions of 43 steps each.
+  const uint8_t region = hue / 43;
+  const uint8_t remainder = (hue - region * 43) * 6;
+  const uint8_t p = (val * (255 - sat)) >> 8;
+  const uint8_t q = (val * (255 - ((sat * remainder) >> 8))) >> 8;
+  const uint8_t t = (val * (255 - ((sat * (255 - remainder)) >> 8))) >> 8;
+  switch (region) {
+    case 0:
+      return CombineColors(val, t, p);
+    case 1:
+      return CombineColors(q, val, p);
+    case 2:
+      return CombineColors(p, val, t);
+    case 3:
+      return CombineColors(p, q, val);
+    case 4:
+      return CombineColors(t, p, val);
+    default:
+      return CombineColors(val, p, q);
+  }
+}
+
+void WS2812::StepAnimation(int step) {
+  // The animations the keys cycle through. Other modes, like SET_PIXEL, join
+  // the cycle at its start (going forward) or its end (going backward).
+  static constexpr Mode kCycle[] = {BREATH, ROTATE, SOLID};
+  constexpr int kLen = std::size(kCycle);
+  int idx = step > 0 ? kLen - 1 : 0;
+  for (int i = 0; i < kLen; ++i) {
+    if (kCycle[i] == mode_) {
+      idx = i;
+    }
+  }
+  mode_ = kCycle[(idx + step + kLen) % kLen];
+}
+
 void WS2812::BreathAnimation(float brightness) {
   const float new_brightness = brightness * breath_scalar_;
   for (size_t i = 0; i < NumPixels(); ++i) {
@@ -319,6 +432,14 @@ void WS2812::BreathAnimation(float brightness) {
   breath_scalar_ += breath_scalar_delta_;
 }
 
+void WS2812::SolidAnimation(float brightness, uint8_t hue, uint8_t sat) {
+  const uint32_t pixel =
+      RescaleByBrightness(brightness, HsvToRgb(hue, sat, 255));
+  for (size_t i = 0; i < NumPixels(); ++i) {
+    PutPixel(pixel);
+  }
+}
+
 void WS2812::RotateAnimation(float brightness) {
   for (size_t i = 0; i < random_buffer_.size(); ++i) {
     PutPixel(RescaleByBrightness(
@@ -328,10 +449,12 @@ void WS2812::RotateAnimation(float brightness) {
 }
 
 Status RegisterWS2812(uint8_t tag, uint8_t pin, uint8_t num_pixels,
-                      float max_brightness, PIO pio, uint8_t state_machine) {
+                      float max_brightness, PIO pio, uint8_t state_machine,
+                      bool default_enabled, WS2812::Mode default_mode) {
   DeviceRegistry::RegisterLEDOutputDevice(tag, /*slow=*/false, [=]() {
     return std::make_shared<WS2812>(pin, num_pixels, max_brightness, pio,
-                                    state_machine);
+                                    state_machine, default_enabled,
+                                    default_mode);
   });
   return OK;
 }

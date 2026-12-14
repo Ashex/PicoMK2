@@ -11,6 +11,7 @@
 #include "config.h"
 #include "semphr.h"
 #include "tusb.h"
+#include "usb_link.h"
 #include "utils.h"
 
 Status USBInit();
@@ -129,6 +130,10 @@ class USBInput : public GenericInputDevice {
   void OnSuspend();
   void OnResume();
 
+  // Whether a wireless (Bluetooth) host is connected. The LEDs and screens
+  // only go to sleep when USB is suspended and no wireless link is up.
+  void SetWirelessLinkUp(bool up);
+
   // These function to pass the information from callbacks to the corresponding
   // outputs. Since we need to make sure output class functions other than
   // OutputTick are called on the input task
@@ -141,6 +146,7 @@ class USBInput : public GenericInputDevice {
 
   bool state_changed_;
   bool suspended_;
+  bool wireless_link_up_;
   LEDOutputDevice::LEDIndicators leds_;
   SemaphoreHandle_t semaphore_;
 };

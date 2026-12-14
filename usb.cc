@@ -6,6 +6,7 @@
 
 #include "FreeRTOS.h"
 #include "config.h"
+#include "hid_report.h"
 #include "pico/stdio.h"
 #include "pico/stdio/driver.h"
 #include "semphr.h"
@@ -415,16 +416,7 @@ void USBKeyboardOutput::FinalizeInputTickOutput() {
 void USBKeyboardOutput::SendKeycode(uint8_t keycode) {
   auto &buffer = double_buffer_[(active_buffer_ + 1) % 2];
   buffer[keycode / 8 + 8] |= (1 << (keycode % 8));
-  if (keycode >= HID_KEY_CONTROL_LEFT && keycode <= HID_KEY_GUI_RIGHT) {
-    // Set the boot protocol modifier mask.
-    buffer[0] |= (1 << (keycode - HID_KEY_CONTROL_LEFT));
-  } else if (boot_protocol_kc_count_ < 6) {
-    buffer[2 + (boot_protocol_kc_count_++)] = keycode;
-  } else if (buffer[2] != 0x01) {
-    for (size_t i = 2; i < 8; ++i) {
-      buffer[i] = 0x01;  // ErrorRollOver
-    }
-  }
+  BootReportAddKeycode(buffer.data(), &boot_protocol_kc_count_, keycode);
 }
 
 void USBKeyboardOutput::SendKeycode(const std::vector<uint8_t> &keycode) {
@@ -597,6 +589,16 @@ void USBInput::OnResume() {
   state_changed_ = true;
 }
 
+void USBInput::SetWirelessLinkUp(bool up) {
+  LockSemaphore lock(semaphore_);
+  wireless_link_up_ = up;
+  state_changed_ = true;
+}
+
+void SetUSBWirelessLinkUp(bool up) {
+  USBInput::GetUSBInput()->SetWirelessLinkUp(up);
+}
+
 void USBInput::InputLoopStart() {
   LockSemaphore lock(semaphore_);
   for (auto device : *led_output_) {
@@ -610,16 +612,18 @@ void USBInput::InputTick() {
     return;
   }
   state_changed_ = false;
+  const bool sleep = suspended_ && !wireless_link_up_;
   for (auto device : *led_output_) {
-    device->SuspendEvent(suspended_);
+    device->SuspendEvent(sleep);
     device->SetLedStatus(leds_);
   }
   for (auto device : *screen_output_) {
-    device->SuspendEvent(suspended_);
+    device->SuspendEvent(sleep);
   }
 }
 
-USBInput::USBInput() : state_changed_(false), suspended_(false) {
+USBInput::USBInput()
+    : state_changed_(false), suspended_(false), wireless_link_up_(false) {
   semaphore_ = xSemaphoreCreateBinary();
   xSemaphoreGive(semaphore_);
 }
