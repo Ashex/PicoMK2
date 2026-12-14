@@ -4,7 +4,7 @@ PicoMK is a highly configurable mechanical keyboard firmware designed for Raspbe
 
  * [Pico-Keyboard](https://github.com/zli117/Pico-Keyboard)
  * [CyberKeeb2040](https://github.com/zli117/CyberKeeb2040)
- * [REVIUNG41](configs/reviung41_pico2w) on a Raspberry Pi Pico 2 W, over USB and Bluetooth Classic HID
+ * [REVIUNG41](configs/reviung41_pico2w)
 
 ## About this fork
 
