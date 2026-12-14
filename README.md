@@ -8,10 +8,10 @@ PicoMK is a highly configurable mechanical keyboard firmware designed for Raspbe
 
 ## About this fork
 
-This repository, [Ashex/PicoMK2](https://github.com/Ashex/PicoMK2), is a fork of the upstream project [zli117/PicoMK](https://github.com/zli117/PicoMK) (`main`). This fork adds:
+This is a fork of [zli117/PicoMK](https://github.com/zli117/PicoMK) (`main`). The primary differences:
 
 * Raspberry Pi Pico 2 W (RP2350) support, with Bluetooth Classic HID output next to USB. See [Pico 2 W](#pico-2-w).
-* The REVIUNG41 firmware, ported from the QMK `reviung/reviung41` keymap. It lives in [`configs/reviung41_pico2w`](configs/reviung41_pico2w). See [REVIUNG41 on a Pico 2 W](#reviung41-on-a-pico-2-w).
+* The REVIUNG41 firmware, ported from the QMK `reviung/reviung41` keymap. See [REVIUNG41 on a Pico 2 W](#reviung41-on-a-pico-2-w).
 
 ## Table of Contents
 
@@ -185,7 +185,7 @@ On a Bluetooth build the configuration filesystem ends below the flash area that
 
 ## REVIUNG41 on a Pico 2 W
 
-[`configs/reviung41_pico2w`](configs/reviung41_pico2w) is the REVIUNG41 keyboard firmware for the Pico 2 W. It replaces the Pro Micro with a Pico 2 W on the REVIUNG41 PCB (version 1.4). The keyboard types over USB and Bluetooth Classic HID at the same time, and the keymap is the stock QMK keymap.
+[`configs/reviung41_pico2w`](configs/reviung41_pico2w) replaces the Pro Micro with a Pico 2 W on the REVIUNG41 PCB (version 1.4). The keyboard types over USB and Bluetooth Classic HID at the same time, and the keymap is the stock QMK keymap.
 
 ```bash
 cmake -S . -B build/reviung41 -DBOARD_CONFIG=reviung41_pico2w
